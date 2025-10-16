@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Gestor de Entregas</title>
+
+  <!-- SweetAlert2 -->
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+
+  <style>
+    html, body {
+      height: 100%;
+      margin: 0;
+      font-family: "Poppins", sans-serif;
+      background: #f4f6f8;
+      display: flex;
+      flex-direction: column;
+    }
+
+    header {
+      background: #4285F4;
+      color: white;
+      text-align: center;
+      padding: 15px;
+      font-size: 22px;
+      font-weight: bold;
+    }
+
+    #sidebar {
+      background: white;
+      padding: 10px;
+      border-bottom: 2px solid #ddd;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    button {
+      padding: 12px;
+      font-size: 16px;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      color: white;
+      font-weight: 600;
+    }
+
+    #add-location { background: #34A853; }
+    button:hover { opacity: 0.9; }
+
+    #map {
+      flex: 1;
+      width: 100%;
+    }
+
+    ul {
+      list-style: none;
+      padding: 0;
+      margin: 0;
+    }
+
+    li {
+      padding: 10px;
+      border-bottom: 1px solid #eee;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      cursor: pointer;
+    }
+
+    li span {
+      font-weight: 600;
+      color: #333;
+    }
+
+    @media (max-width: 768px) {
+      header { font-size: 20px; }
+      button { font-size: 15px; padding: 10px; }
+      li { font-size: 14px; }
+    }
+  </style>
+</head>
+<body>
+  <header>🚚 Gestor de Entregas</header>
+
+  <div id="sidebar">
+    <button id="add-location">➕ Agregar ubicación</button>
+    <ul id="location-list"></ul>
+  </div>
+
+  <div id="map"></div>
+
+  <script>
+    let map, userMarker, userPos = null;
+    let addingMode = false;
+    let markers = [];
+    let directionsService, directionsRenderer;
+
+    function initMap() {
+      map = new google.maps.Map(document.getElementById("map"), {
+        center: { lat: -12.0464, lng: -77.0428 },
+        zoom: 13,
+      });
+
+      // 🔧 Servicio de rutas
+      directionsService = new google.maps.DirectionsService();
+      directionsRenderer = new google.maps.DirectionsRenderer({
+        map: map,
+        suppressMarkers: false,
+        preserveViewport: true, // ✅ evita que el mapa se aleje
+        polylineOptions: { strokeColor: "#4285F4", strokeWeight: 5 }
+      });
+
+      // 🧭 Obtener ubicación del usuario
+      if (navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            userPos = {
+              lat: pos.coords.latitude,
+              lng: pos.coords.longitude,
+            };
+
+            userMarker = new google.maps.Marker({
+              position: userPos,
+              map,
+              title: "Tu ubicación",
+              icon: "http://maps.google.com/mapfiles/ms/icons/blue-dot.png",
+            });
+            map.setCenter(userPos);
+          },
+          () => Swal.fire("Error", "No se pudo obtener tu ubicación", "error")
+        );
+      }
+
+      // ➕ Botón agregar ubicación
+      document.getElementById("add-location").addEventListener("click", () => {
+        addingMode = !addingMode;
+        Swal.fire(
+          "Modo agregar",
+          addingMode
+            ? "Toca en el mapa donde quieras agregar una entrega"
+            : "Modo agregar desactivado",
+          "info"
+        );
+      });
+
+      // 📍 Click en el mapa para agregar marcador
+      map.addListener("click", (e) => {
+        if (!addingMode) return;
+
+        Swal.fire({
+          title: "Nueva entrega",
+          input: "text",
+          inputLabel: "Nombre del punto:",
+          showCancelButton: true,
+          confirmButtonText: "Guardar",
+          cancelButtonText: "Cancelar",
+        }).then((result) => {
+          if (result.isConfirmed && result.value) {
+            const marker = new google.maps.Marker({
+              position: e.latLng,
+              map,
+              title: result.value,
+            });
+
+            const info = new google.maps.InfoWindow({
+              content: `<b>${result.value}</b>`,
+            });
+
+            marker.addListener("click", () => info.open(map, marker));
+
+            markers.push({ nombre: result.value, marker });
+            actualizarLista();
+            Swal.fire("Agregado", "Ubicación guardada correctamente", "success");
+
+            // 🔄 Actualizar ruta automáticamente
+            if (userPos && markers.length > 0) {
+              recalcularRuta();
+            }
+          }
+        });
+      });
+    }
+
+    // 🧾 Mostrar lista de ubicaciones
+    function actualizarLista() {
+      const lista = document.getElementById("location-list");
+      lista.innerHTML = "";
+
+      markers.forEach((m, i) => {
+        const li = document.createElement("li");
+        li.innerHTML = `<span>${i + 1}. ${m.nombre}</span>`;
+        li.addEventListener("click", () => {
+          map.panTo(m.marker.getPosition());
+          map.setZoom(15);
+        });
+        lista.appendChild(li);
+      });
+    }
+
+    // 🔁 Ordenar y trazar ruta automáticamente
+    function recalcularRuta() {
+      if (!userPos || markers.length < 1) return;
+
+      markers.forEach((m) => {
+        m.distancia = google.maps.geometry.spherical.computeDistanceBetween(
+          new google.maps.LatLng(userPos.lat, userPos.lng),
+          m.marker.getPosition()
+        ) / 1000;
+      });
+
+      markers.sort((a, b) => a.distancia - b.distancia);
+      actualizarLista();
+
+      const destinos = markers.map(m => m.marker.getPosition());
+      trazarRuta(userPos, destinos);
+    }
+
+    // 🚗 Dibujar ruta continua
+    function trazarRuta(origen, destinos) {
+      const waypoints = destinos.slice(0, -1).map(loc => ({ location: loc, stopover: true }));
+
+      const request = {
+        origin: origen,
+        destination: destinos[destinos.length - 1],
+        waypoints: waypoints,
+        travelMode: google.maps.TravelMode.DRIVING,
+        optimizeWaypoints: true,
+      };
+
+      directionsService.route(request, (result, status) => {
+        if (status === google.maps.DirectionsStatus.OK) {
+          directionsRenderer.setDirections(result);
+        } else {
+          Swal.fire("Error", "No se pudo trazar la ruta", "error");
+        }
+      });
+    }
+  </script>
+
+  <!-- Google Maps con librería geometry -->
+  <script async src="https://maps.googleapis.com/maps/api/js?key=AIzaSyBd90hP55C8sWP9DplgZ3shkRa0dKz8K6A&libraries=geometry&callback=initMap"></script>
+</body>
+</html>
